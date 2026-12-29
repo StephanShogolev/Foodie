@@ -12,6 +12,9 @@ class Basket extends ChangeNotifier {
   int get total => subtotal + fee;
   bool get empty => lines.isEmpty;
   void add(Venue restaurant, Dish dish, int count, Set<String> removed) {
+    if (count < 1 || count > 20) {
+      throw RangeError.range(count, 1, 20, 'count');
+    }
     if (venue?.id != restaurant.id) clear();
     venue = restaurant;
     final sorted = removed.toList()..sort();
@@ -62,9 +65,9 @@ class BasketLine {
   final Dish dish;
   int quantity;
   final List<String> removed;
-  RowData toJson() => {
-    'menuItemId': dish.id,
-    'quantity': quantity,
-    'removedIngredients': removed,
-  };
+  CheckoutLine toCheckoutLine() => CheckoutLine(
+    menuItemId: dish.id,
+    quantity: quantity,
+    removedIngredients: removed,
+  );
 }

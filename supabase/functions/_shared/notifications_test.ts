@@ -1,28 +1,22 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
-import { type Job, message, stages, type Status } from "./notifications.ts";
+import { message, stages } from "./notifications.ts";
+import type { OrderStatus } from "./database_types.ts";
 
-const base: Job = {
-  job_id: 1,
-  lease_id: "lease",
+const base = {
   kind: "push",
-  attempt: 1,
   event_id: 7,
   order_id: "order",
   status: "placed",
   eta_at: null,
   latest: true,
-  device_id: "device",
   fcm_token: "fcm-registration",
   activity_token: "activity-token",
-  payment_intent_id: null,
-  refund_id: null,
-  amount_cents: 0,
-};
+} satisfies Parameters<typeof message>[0];
 
 Deno.test("every order status sends a distinct customer push with the tracking route", () => {
   equal(Object.keys(stages).length, 9);
   const titles = new Set<string>();
-  for (const status of Object.keys(stages) as Status[]) {
+  for (const status of Object.keys(stages) as OrderStatus[]) {
     const payload = message({ ...base, status });
     ok(payload?.notification);
     titles.add(payload.notification.title);

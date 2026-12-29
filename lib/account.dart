@@ -2,8 +2,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:foodie_core/foodie_core.dart';
 
 import 'basket.dart';
+import 'edit_profile_dialog.dart';
+import 'delivery_location.dart';
+import 'delivery_address_page.dart';
+import 'favorites_page.dart';
 import 'orders.dart';
-import 'theme.dart';
+import 'food_widgets.dart';
 
 class AuthPage extends StatefulWidget {
   const AuthPage({required this.api, super.key});
@@ -138,7 +142,7 @@ class AccountPage extends StatefulWidget {
 }
 
 class _AccountPageState extends State<AccountPage> {
-  late Future<RowData?> profile;
+  late Future<CustomerProfile?> profile;
   @override
   void initState() {
     super.initState();
@@ -146,55 +150,38 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   void refresh() => setState(() => profile = widget.api.profile());
-  Future<void> edit(RowData? p) async {
-    final name = TextEditingController(
-      text: p?['display_name'] as String? ?? '',
-    );
-    final address = TextEditingController(
-      text: p?['delivery_address'] as String? ?? '',
-    );
-    final result = await showDialog<(String, String)>(
+  Future<void> edit(CustomerProfile? p) async {
+    final result = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Edit profile'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: name,
-              maxLength: 100,
-              decoration: const InputDecoration(labelText: 'Name'),
-            ),
-            TextField(
-              controller: address,
-              maxLength: 240,
-              decoration: const InputDecoration(labelText: 'Delivery address'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(context, (name.text.trim(), address.text.trim())),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+      builder: (context) => EditProfileDialog(initialName: p?.name ?? ''),
     );
-    Future<void>.delayed(const Duration(milliseconds: 500), () {
-      name.dispose();
-      address.dispose();
-    });
     if (result == null || !mounted) return;
     try {
-      await widget.api.updateProfile(result.$1, result.$2);
+      await widget.api.updateProfile(
+        CustomerProfile(name: result, address: p?.address ?? ''),
+      );
       if (mounted) refresh();
     } catch (_) {
       if (mounted) alert(context, 'Couldn’t save your profile.');
+    }
+  }
+
+  Future<void> editAddress(CustomerProfile? profile) async {
+    final location = DeliveryLocationScope.of(context);
+    final result = await open<DeliveryAddress>(
+      context,
+      DeliveryAddressPage(previous: profile?.address ?? ''),
+    );
+    if (result == null || !mounted) return;
+    try {
+      await widget.api.updateProfile(
+        CustomerProfile(name: profile?.name ?? '', address: result.label),
+      );
+      if (!mounted) return;
+      location?.select(result);
+      refresh();
+    } catch (_) {
+      if (mounted) alert(context, 'Couldn’t save your delivery address.');
     }
   }
 
@@ -212,7 +199,7 @@ class _AccountPageState extends State<AccountPage> {
           child: const Text('Use email to sign in'),
         ),
       ] else ...[
-        FutureBuilder<RowData?>(
+        FutureBuilder<CustomerProfile?>(
           future: profile,
           builder: (context, s) {
             if (s.hasError) return failure(refresh);
@@ -220,23 +207,38 @@ class _AccountPageState extends State<AccountPage> {
               return const Center(child: CircularProgressIndicator());
             }
             final p = s.data;
-            String display(String field) =>
-                (p?[field] as String?)?.trim().isNotEmpty == true
-                ? p![field] as String
-                : 'Add details';
-            return Glass(
-              onTap: () => edit(p),
-              child: Column(
-                children: [
-                  Pairs('Name', display('display_name')),
-                  const Divider(),
-                  Text(widget.api.email ?? '', textAlign: TextAlign.start),
-                  const Divider(),
-                  Text(display('delivery_address')),
-                  const SizedBox(height: 10),
-                  const Text('Edit profile'),
-                ],
-              ),
+            String display(String? value) =>
+                value?.trim().isNotEmpty == true ? value! : 'Add details';
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Glass(
+                  onTap: () => edit(p),
+                  child: Column(
+                    children: [
+                      Pairs('Name', display(p?.name)),
+                      const Divider(),
+                      Text(widget.api.email ?? '', textAlign: TextAlign.start),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Glass(
+                  onTap: () => editAddress(p),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          p?.address.isNotEmpty == true
+                              ? p!.address
+                              : 'Add delivery address',
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right),
+                    ],
+                  ),
+                ),
+              ],
             );
           },
         ),
@@ -245,13 +247,26 @@ class _AccountPageState extends State<AccountPage> {
           child: const Center(child: Text('Orders')),
         ),
         Glass(
-          onTap: () => Navigator.maybePop(context),
-          child: const Center(child: Text('Favorites on home')),
+          onTap: () async {
+            final saved = await profile.catchError((_) => null);
+            if (!context.mounted) return;
+            await open(
+              context,
+              FavoritesPage(
+                api: widget.api,
+                basket: widget.basket,
+                hasAddress: saved?.address.isNotEmpty == true,
+              ),
+            );
+          },
+          child: const Center(child: Text('Favourites')),
         ),
         Glass(
           onTap: () async {
             try {
+              final location = DeliveryLocationScope.of(context);
               await widget.api.signOut();
+              location?.clearSelection();
               widget.basket.clear();
               if (mounted) refresh();
             } catch (_) {

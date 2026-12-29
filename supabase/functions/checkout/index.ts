@@ -6,30 +6,15 @@ import {
   uuid,
 } from "../_shared/config.ts";
 
-interface CheckoutInput {
-  checkoutKey: string;
-  restaurantId: string;
-  items: {
-    menuItemId: string;
-    quantity: number;
-    removedIngredients: string[];
-  }[];
-  address: string;
-  courierNote: string;
-  phone: string;
-  leaveAtDoor: boolean;
-  utensils: number;
-}
+import type {
+  CheckoutRequest,
+  CheckoutResult,
+} from "../_shared/checkout_types.ts";
+import type { CheckoutOrderRow } from "../_shared/database_types.ts";
 
-interface CheckoutOrder {
-  id: string;
-  status: string | null;
-  total_cents: number;
-  currency: string;
-  created_at: string;
-}
-
-function valid(input: Partial<CheckoutInput> | null): input is CheckoutInput {
+function valid(
+  input: Partial<CheckoutRequest> | null,
+): input is CheckoutRequest {
   return Boolean(
     input &&
       typeof input.checkoutKey === "string" && uuid.test(input.checkoutKey) &&
@@ -69,7 +54,7 @@ Deno.serve(async (request) => {
     if (raw.length > 32_000) {
       return json({ error: "Checkout details too large" }, 413);
     }
-    let input: Partial<CheckoutInput> | null;
+    let input: Partial<CheckoutRequest> | null;
     try {
       input = JSON.parse(raw);
     } catch {
@@ -98,19 +83,21 @@ Deno.serve(async (request) => {
         doorstep: input.leaveAtDoor,
         extras: input.utensils,
       },
-    ).single<CheckoutOrder>();
+    ).single<CheckoutOrderRow>();
     if (checkoutError?.code === "22023") {
       return json({ error: checkoutError.message }, 422);
     }
     if (checkoutError || !order) throw new Error("Could not save checkout");
 
     if (order.status) {
-      return json({
-        orderId: order.id,
-        status: order.status,
-        amountCents: order.total_cents,
-        currency: order.currency,
-      });
+      return json(
+        {
+          orderId: order.id,
+          status: order.status,
+          amountCents: order.total_cents,
+          currency: order.currency,
+        } satisfies CheckoutResult,
+      );
     }
 
     const { data: billing, error: billingError } = await backend.from("billing")
@@ -122,7 +109,10 @@ Deno.serve(async (request) => {
       !billing.payment_intent_id &&
       Date.now() - Date.parse(order.created_at) > 23 * 60 * 60 * 1000
     ) {
-      return json({ error: "Checkout expired. Start a new checkout." }, 409);
+      return json({
+        code: "checkout_expired",
+        error: "Checkout expired. Start a new checkout.",
+      }, 409);
     }
 
     const intent = billing.payment_intent_id
@@ -145,18 +135,23 @@ Deno.serve(async (request) => {
       throw new Error("Could not bind test payment");
     }
     if (intent.status === "canceled") {
-      return json({ error: "Payment expired. Start a new checkout." }, 409);
+      return json({
+        code: "checkout_expired",
+        error: "Payment expired. Start a new checkout.",
+      }, 409);
     }
     const awaitingWebhook = intent.status === "succeeded" ||
       intent.status === "processing";
-    return json({
-      orderId: order.id,
-      amountCents: order.total_cents,
-      currency: order.currency,
-      status: null,
-      awaitingWebhook,
-      ...(awaitingWebhook ? {} : { clientSecret: intent.client_secret }),
-    });
+    return json(
+      {
+        orderId: order.id,
+        amountCents: order.total_cents,
+        currency: order.currency,
+        status: null,
+        awaitingWebhook,
+        ...(awaitingWebhook ? {} : { clientSecret: intent.client_secret }),
+      } satisfies CheckoutResult,
+    );
   } catch (error) {
     if (error instanceof Error && error.name === "StripeIdempotencyError") {
       return json({

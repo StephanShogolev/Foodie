@@ -22,6 +22,10 @@ void main() {
       ];
       expect(codes.map(Status.parse), Status.values);
       expect(
+        Status.values.map((status) => status.wireStatus),
+        OrderStatus.values,
+      );
+      expect(
         Status.delivery.take(6).map((status) => status.next),
         Status.delivery.skip(1),
       );
@@ -100,7 +104,7 @@ void main() {
     expect(basket.lines.length, 2);
     expect(basket.quantity, 4);
     expect(basket.total, 5995);
-    expect(basket.lines.first.toJson(), {
+    expect(basket.lines.first.toCheckoutLine().toJson(), {
       'menuItemId': '2',
       'quantity': 3,
       'removedIngredients': ['Basil', 'Cheese'],
@@ -120,7 +124,7 @@ class _OrdersApi implements FoodieApi {
     id: id,
     number: 12,
     status: status,
-    payment: 'paid',
+    payment: PaymentState.paid,
     total: 1799,
     address: '1 Main St',
     note: '',
@@ -133,7 +137,7 @@ class _OrdersApi implements FoodieApi {
   );
 
   @override
-  Stream<List<RowData>> orderChanges(String id) => const Stream.empty();
+  Stream<void> orderChanges(String id) => const Stream.empty();
 
   @override
   Future<List<Status>> orderHistory(String id) async => [Status.placed, status];

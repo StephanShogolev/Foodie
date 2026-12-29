@@ -1,3 +1,5 @@
+import type { ClaimedJobRow, OrderStatus } from "./database_types.ts";
+
 export const stages = {
   placed: {
     title: "Order placed",
@@ -44,29 +46,27 @@ export const stages = {
     body: "You canceled this order.",
     terminal: true,
   },
-} as const;
+} as const satisfies Record<
+  OrderStatus,
+  { title: string; body: string; terminal: boolean }
+>;
 
-export type Status = keyof typeof stages;
+type NotificationJob = Pick<
+  ClaimedJobRow,
+  | "kind"
+  | "order_id"
+  | "event_id"
+  | "status"
+  | "fcm_token"
+  | "activity_token"
+  | "latest"
+  | "eta_at"
+>;
 
-export interface Job {
-  job_id: number;
-  lease_id: string;
-  kind: "push" | "live" | "refund";
-  attempt: number;
-  event_id: number;
-  order_id: string;
-  status: Status;
-  eta_at: string | null;
-  latest: boolean;
-  device_id: string | null;
-  fcm_token: string | null;
-  activity_token: string | null;
-  payment_intent_id: string | null;
-  refund_id: string | null;
-  amount_cents: number;
-}
-
-export function message(job: Job, nowSeconds = Math.floor(Date.now() / 1000)) {
+export function message(
+  job: NotificationJob,
+  nowSeconds = Math.floor(Date.now() / 1000),
+) {
   if (!job.fcm_token || job.kind === "refund") return null;
   const state = stages[job.status];
   if (job.kind === "push") {

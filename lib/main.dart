@@ -3,6 +3,7 @@ import 'package:foodie_core/foodie_core.dart';
 
 import 'basket.dart';
 import 'catalog.dart';
+import 'delivery_location.dart';
 import 'theme.dart';
 
 Future<void> main() async {
@@ -20,9 +21,11 @@ class FoodieApp extends StatefulWidget {
 
 class _FoodieAppState extends State<FoodieApp> {
   final basket = Basket();
+  final location = DeliveryLocation();
   @override
   void dispose() {
     basket.dispose();
+    location.dispose();
     super.dispose();
   }
 
@@ -31,6 +34,8 @@ class _FoodieAppState extends State<FoodieApp> {
     title: 'Foodie',
     debugShowCheckedModeBanner: false,
     theme: foodieTheme(),
+    builder: (_, child) =>
+        DeliveryLocationScope(location: location, child: child!),
     home: CatalogPage(api: widget.api, basket: basket),
   );
 }

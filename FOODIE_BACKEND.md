@@ -4,7 +4,7 @@ The customer app and restaurant app share one Supabase project. This folder cont
 
 ## Hosted test deployment
 
-- Supabase development project `oiuhldahrjkbobcmeogm` (Foodie, West Europe). The initial SQL migration and Basil Kitchen seed were applied from the dashboard. The migration history still needs to be marked applied before a future CLI push.
+- Supabase development project `oiuhldahrjkbobcmeogm` (Foodie, West Europe). The initial SQL migration and Basil Kitchen seed were applied from the dashboard. The checkout and refund follow-up migration was applied from the dashboard. Both migration versions are recorded in the hosted migration history.
 - Hosted checkout retains gateway JWT verification and validates the user with Supabase Auth. The Stripe webhook validates Stripe’s signature, and dispatch validates a dedicated server credential. Those two use in-function authentication without the legacy JWT gate.
 - The Stripe sandbox destination is **Foodie Supabase test payments** and listens for `payment_intent.succeeded`. The real sandbox smoke test used synthetic order #4 at USD 17.99 and confirmed a paid order with exactly one Placed status event.
 - The hosted rollback-only database test passed for account isolation, all nine order statuses, queueing, and refund state. Supabase Cron ran the dispatch function and completed the same USD 17.99 sandbox order’s full Stripe refund on its first attempt without an error.

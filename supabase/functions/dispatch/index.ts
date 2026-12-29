@@ -1,10 +1,20 @@
 import { timingSafeEqual } from "node:crypto";
 import { GoogleAuth } from "npm:google-auth-library@9.15.1";
 import { env, json, serviceClient, testStripe } from "../_shared/config.ts";
-import { type Job, message } from "../_shared/notifications.ts";
+import { message } from "../_shared/notifications.ts";
+
+import type {
+  ClaimedJobRow,
+  JobKind,
+  JobOutcome,
+} from "../_shared/database_types.ts";
+
+type DispatchJob<K extends JobKind = JobKind> = {
+  [Kind in K]: Omit<ClaimedJobRow, "kind"> & { kind: Kind };
+}[K];
 
 type Client = ReturnType<typeof serviceClient>;
-type Outcome = { state: "ok" | "retry" | "failed"; detail?: string };
+type Outcome = { state: JobOutcome; detail?: string };
 
 let firebase: { auth: GoogleAuth; project: string } | undefined;
 
@@ -36,7 +46,10 @@ function authorized(request: Request) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-async function send(job: Job, database: Client): Promise<Outcome> {
+async function send(
+  job: DispatchJob<Exclude<JobKind, "refund">>,
+  database: Client,
+): Promise<Outcome> {
   const data = message(job);
   if (!data) return { state: "ok" };
   const { project, auth } = fcm();
@@ -78,9 +91,12 @@ async function send(job: Job, database: Client): Promise<Outcome> {
   return { state: "retry", detail: `FCM HTTP ${response.status}` };
 }
 
-async function refund(job: Job, database: Client): Promise<Outcome> {
+async function refund(
+  job: DispatchJob<"refund">,
+  database: Client,
+): Promise<Outcome> {
   if (!job.payment_intent_id) {
-    return { state: "retry", detail: "No payment intent attached" };
+    return { state: "failed", detail: "No payment intent attached" };
   }
   const stripe = testStripe();
   let result;
@@ -137,9 +153,12 @@ Deno.serve(async (request) => {
     const { data, error } = await database.rpc("foodie_claim_jobs", {
       batch_size: 12,
     });
-    if (error) throw new Error("Could not claim dispatch jobs");
+    if (error || !Array.isArray(data)) {
+      throw new Error("Could not claim dispatch jobs");
+    }
 
-    const results = await Promise.all((data as Job[]).map(async (job) => {
+    const jobs = data as DispatchJob[];
+    const results = await Promise.all(jobs.map(async (job) => {
       let outcome: Outcome;
       try {
         outcome = await (job.kind === "refund"

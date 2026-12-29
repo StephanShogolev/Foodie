@@ -119,7 +119,39 @@ begin
   assert found, 'A second worker can claim an unleased job';
   assert not public.foodie_finish_job(sample_job.job_id, gen_random_uuid(), 'ok'), 'A wrong lease cannot acknowledge work';
   assert public.foodie_finish_job(sample_job.job_id, sample_job.lease_id, 'ok'), 'A valid lease acknowledges work';
+  update public.delivery_jobs j set attempts = 12, lease_token = gen_random_uuid()
+  where j.channel = 'refund'
+    and j.event_id = (select id from public.order_events where status = 'canceled')
+  returning j.id as job_id, j.lease_token as lease_id into sample_job;
+  assert public.foodie_finish_job(sample_job.job_id, sample_job.lease_id, 'retry', 'Waiting for Stripe refund');
+  assert (select finished_at is null and next_run_at > now() from public.delivery_jobs where id = sample_job.job_id),
+    'Refund retries continue after the delivery attempt limit';
+  update public.delivery_jobs set lease_token = gen_random_uuid() where id = sample_job.job_id
+  returning id as job_id, lease_token as lease_id into sample_job;
+  assert public.foodie_finish_job(sample_job.job_id, sample_job.lease_id, 'failed', 'Stripe refund failed');
+  assert (select refund_needs_attention from public.orders where id = (select id from test_orders where key = 3)),
+    'Terminal Stripe refunds are visible for follow-up';
   assert public.foodie_store_refund((select id from test_orders where key = 2), 'pi_test_2', 're_test_2', 3199, true);
   assert (select payment_state from public.orders where id = (select id from test_orders where key = 2)) = 'refunded';
 end $$;
+set local role authenticated;
+set local "request.jwt.claim.sub" = 'c0000000-0000-4000-8000-000000000003';
+do $$
+begin
+  begin
+    perform public.foodie_update_menu_exclusions('7c819d92-ea01-4405-a404-c502de590aa1', '74247270-b515-493f-b0b7-dc9af21f1351', array['Basil']);
+    raise exception 'Outsider changed the restaurant menu';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+set local "request.jwt.claim.sub" = 'c0000000-0000-4000-8000-000000000002';
+select public.foodie_update_menu_exclusions('7c819d92-ea01-4405-a404-c502de590aa1', '74247270-b515-493f-b0b7-dc9af21f1351', array[' Fresh basil ', 'Fresh basil', 'Pine nuts']);
+do $$
+begin
+  assert (select removable_ingredients = array['Fresh basil', 'Pine nuts']
+    from public.menu_items where id = '74247270-b515-493f-b0b7-dc9af21f1351'),
+    'Restaurant can save and normalize menu exclusions';
+end $$;
+reset role;
 rollback;
