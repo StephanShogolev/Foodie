@@ -1,0 +1,20 @@
+project_id = "foodie"
+
+[db]
+major_version = 17
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+# Checkout uses both the gateway JWT check and an explicit Supabase Auth lookup.
+[functions.checkout]
+verify_jwt = true
+
+# Stripe's signature authenticates the raw webhook body.
+[functions.stripe-webhook]
+verify_jwt = false
+
+# The scheduler authenticates with a dedicated bearer secret stored in Vault.
+[functions.dispatch]
+verify_jwt = false

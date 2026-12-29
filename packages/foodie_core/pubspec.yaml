@@ -1,0 +1,9 @@
+name: foodie_core
+description: Shared Foodie Supabase API and order domain models.
+publish_to: none
+environment:
+  sdk: ^3.14.4
+dependencies:
+  flutter:
+    sdk: flutter
+  supabase_flutter: ^2.12.0
