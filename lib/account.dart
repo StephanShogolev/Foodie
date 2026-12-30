@@ -1,8 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:foodie_core/foodie_core.dart';
 
 import 'basket.dart';
-import 'edit_profile_dialog.dart';
 import 'delivery_location.dart';
 import 'delivery_address_page.dart';
 import 'favorites_page.dart';
@@ -20,6 +21,7 @@ class _AuthPageState extends State<AuthPage> {
   final form = GlobalKey<FormState>();
   final email = TextEditingController(), password = TextEditingController();
   bool signup = false, busy = false, hide = true;
+  bool failed = false;
   String? message;
   @override
   void dispose() {
@@ -44,6 +46,7 @@ class _AuthPageState extends State<AuthPage> {
           if (mounted) {
             setState(() {
               signup = false;
+              failed = false;
               message =
                   'Check your email to confirm the account, then sign in.';
             });
@@ -55,13 +58,20 @@ class _AuthPageState extends State<AuthPage> {
       }
       if (mounted) Navigator.of(context).pop(true);
     } on AuthException catch (e) {
-      if (mounted) setState(() => message = e.message);
+      if (mounted) {
+        setState(() {
+          Haptics.error();
+          failed = true;
+          message = e.message;
+        });
+      }
     } catch (_) {
       if (mounted) {
-        setState(
-          () => message =
-              'Couldn’t sign in. Check your connection and try again.',
-        );
+        setState(() {
+          Haptics.error();
+          failed = true;
+          message = 'Couldn’t sign in. Check your connection and try again.';
+        });
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -69,19 +79,27 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   @override
-  Widget build(BuildContext context) => FoodFrame(
+  Widget build(BuildContext context) => AppFrame(
+    tone: Tone.lilac,
     children: [
-      title(context, signup ? 'Create your account' : 'Sign in'),
-      note('Sign in to see orders and save favorites.'),
-      Glass(
+      PageTitle(
+        signup ? 'Create your account' : 'Sign in',
+        note: 'Sign in to see orders and save favorites.',
+      ),
+      const SizedBox(height: 4),
+      AutofillGroup(
         child: Form(
           key: form,
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
             children: [
               TextFormField(
                 controller: email,
-                autofillHints: [AutofillHints.email],
+                enabled: !busy,
+                autofillHints: const [AutofillHints.email],
                 keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(labelText: 'Email'),
                 validator: (v) => v != null && v.trim().contains('@')
                     ? null
@@ -89,16 +107,18 @@ class _AuthPageState extends State<AuthPage> {
               ),
               TextFormField(
                 controller: password,
+                enabled: !busy,
                 autofillHints: [
                   signup ? AutofillHints.newPassword : AutofillHints.password,
                 ],
                 obscureText: hide,
+                onFieldSubmitted: (_) => submit(),
                 decoration: InputDecoration(
                   labelText: 'Password',
                   suffixIcon: IconButton(
                     tooltip: hide ? 'Show password' : 'Hide password',
                     onPressed: () => setState(() => hide = !hide),
-                    icon: Icon(hide ? Icons.visibility : Icons.visibility_off),
+                    icon: FoodIcon(hide ? FoodIcons.eye : FoodIcons.eyeOff),
                   ),
                 ),
                 validator: (v) => v != null && v.length >= 6
@@ -109,7 +129,7 @@ class _AuthPageState extends State<AuthPage> {
           ),
         ),
       ),
-      if (message != null) Glass(child: Text(message!)),
+      if (message != null) Notice(message!, problem: failed),
       FilledButton(
         onPressed: busy ? null : submit,
         child: Text(
@@ -134,26 +154,53 @@ class _AuthPageState extends State<AuthPage> {
 }
 
 class AccountPage extends StatefulWidget {
-  const AccountPage({required this.api, required this.basket, super.key});
+  const AccountPage({
+    required this.api,
+    required this.basket,
+    this.visits = 0,
+    super.key,
+  });
   final FoodieApi api;
   final Basket basket;
+
+  /// Changes when the tab is opened again.
+  final int visits;
   @override
   State<AccountPage> createState() => _AccountPageState();
 }
 
 class _AccountPageState extends State<AccountPage> {
   late Future<CustomerProfile?> profile;
+  late final StreamSubscription<AuthState> auth;
   @override
   void initState() {
     super.initState();
     profile = widget.api.profile();
+    auth = widget.api.authChanges.listen((_) => refresh());
   }
 
-  void refresh() => setState(() => profile = widget.api.profile());
+  @override
+  void didUpdateWidget(AccountPage old) {
+    super.didUpdateWidget(old);
+    if (old.visits != widget.visits) profile = widget.api.profile();
+  }
+
+  @override
+  void dispose() {
+    unawaited(auth.cancel());
+    super.dispose();
+  }
+
+  void refresh() => setState(() {
+    profile = widget.api.profile();
+  });
+
   Future<void> edit(CustomerProfile? p) async {
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => EditProfileDialog(initialName: p?.name ?? ''),
+    final result = await showFoodPrompt(
+      context,
+      title: 'Your name',
+      label: 'Name',
+      initial: p?.name ?? '',
     );
     if (result == null || !mounted) return;
     try {
@@ -185,12 +232,61 @@ class _AccountPageState extends State<AccountPage> {
     }
   }
 
+  Future<void> openFavorites() async {
+    final saved = await profile.catchError((_) => null);
+    if (!mounted) return;
+    await open(
+      context,
+      FavoritesPage(
+        api: widget.api,
+        basket: widget.basket,
+        hasAddress: saved?.address.isNotEmpty == true,
+      ),
+    );
+  }
+
+  Future<void> logOut() async {
+    final sure = await showFoodActions<bool>(
+      context,
+      title: 'Log out of Foodie?',
+      message: 'Your cart will be emptied.',
+      choices: const [
+        Choice(
+          'Log out',
+          true,
+          destructive: true,
+          icon: FoodIcon(FoodIcons.logout, color: tomato),
+        ),
+      ],
+    );
+    if (sure != true || !mounted) return;
+    try {
+      final location = DeliveryLocationScope.of(context);
+      await widget.api.signOut();
+      location?.clearSelection();
+      widget.basket.clear();
+      if (mounted) refresh();
+    } catch (_) {
+      if (mounted) alert(context, 'Couldn’t log out.');
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => FoodFrame(
+  Widget build(BuildContext context) => AppFrame(
+    tone: Tone.lilac,
     children: [
-      title(context, 'Your account'),
       if (widget.api.userId == null) ...[
-        note('Sign in to see orders and save favorites.'),
+        const PageTitle(
+          'Your account',
+          note: 'Sign in to see orders and save favorites.',
+        ),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(28),
+          child: const SizedBox(
+            height: 240,
+            child: PlatePattern(seed: 'welcome', rows: 3),
+          ),
+        ),
         FilledButton(
           onPressed: () async {
             await open(context, AuthPage(api: widget.api));
@@ -203,38 +299,35 @@ class _AccountPageState extends State<AccountPage> {
           future: profile,
           builder: (context, s) {
             if (s.hasError) return failure(refresh);
-            if (s.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
+            // A refresh keeps the current details on screen.
+            if (s.connectionState == ConnectionState.waiting && !s.hasData) {
+              return const SkeletonList(count: 1, height: 160);
             }
             final p = s.data;
-            String display(String? value) =>
-                value?.trim().isNotEmpty == true ? value! : 'Add details';
+            final name = p?.name.trim() ?? '';
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 14,
               children: [
-                Glass(
-                  onTap: () => edit(p),
+                PageTitle(name.isEmpty ? 'Your account' : name),
+                Panel(
+                  padding: EdgeInsets.zero,
                   child: Column(
                     children: [
-                      Pairs('Name', display(p?.name)),
-                      const Divider(),
-                      Text(widget.api.email ?? '', textAlign: TextAlign.start),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Glass(
-                  onTap: () => editAddress(p),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          p?.address.isNotEmpty == true
-                              ? p!.address
-                              : 'Add delivery address',
-                        ),
+                      LineTile(
+                        icon: FoodIcons.user,
+                        title: name.isEmpty ? 'Add your name' : name,
+                        subtitle: widget.api.email,
+                        onTap: () => edit(p),
                       ),
-                      const Icon(Icons.chevron_right),
+                      const Divider(height: 1, indent: 54),
+                      LineTile(
+                        icon: FoodIcons.pin,
+                        title: p?.address.isNotEmpty == true
+                            ? p!.address
+                            : 'Add delivery address',
+                        onTap: () => editAddress(p),
+                      ),
                     ],
                   ),
                 ),
@@ -242,38 +335,33 @@ class _AccountPageState extends State<AccountPage> {
             );
           },
         ),
-        Glass(
-          onTap: () => open(context, OrderHistoryPage(api: widget.api)),
-          child: const Center(child: Text('Orders')),
-        ),
-        Glass(
-          onTap: () async {
-            final saved = await profile.catchError((_) => null);
-            if (!context.mounted) return;
-            await open(
-              context,
-              FavoritesPage(
-                api: widget.api,
-                basket: widget.basket,
-                hasAddress: saved?.address.isNotEmpty == true,
+        Panel(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              LineTile(
+                icon: FoodIcons.receipt,
+                title: 'Orders',
+                onTap: () => open(context, OrderHistoryPage(api: widget.api)),
               ),
-            );
-          },
-          child: const Center(child: Text('Favourites')),
+              const Divider(height: 1, indent: 54),
+              LineTile(
+                icon: FoodIcons.heart,
+                title: 'Favorites',
+                onTap: openFavorites,
+              ),
+            ],
+          ),
         ),
-        Glass(
-          onTap: () async {
-            try {
-              final location = DeliveryLocationScope.of(context);
-              await widget.api.signOut();
-              location?.clearSelection();
-              widget.basket.clear();
-              if (mounted) refresh();
-            } catch (_) {
-              if (context.mounted) alert(context, 'Couldn’t log out.');
-            }
-          },
-          child: const Center(child: Text('Log out')),
+        Panel(
+          padding: EdgeInsets.zero,
+          child: LineTile(
+            icon: FoodIcons.logout,
+            title: 'Log out',
+            ink: tomato,
+            trailing: const SizedBox.shrink(),
+            onTap: logOut,
+          ),
         ),
       ],
     ],

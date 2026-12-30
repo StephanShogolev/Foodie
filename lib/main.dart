@@ -1,20 +1,19 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:foodie_core/foodie_core.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'basket.dart';
-import 'catalog.dart';
 import 'delivery_location.dart';
+import 'home_shell.dart';
 import 'theme.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  final api = await FoodieApi.connect();
-  runApp(FoodieApp(api: api));
+  runApp(const FoodieApp(connect: FoodieApi.connect));
 }
 
 class FoodieApp extends StatefulWidget {
-  const FoodieApp({super.key, required this.api});
-  final FoodieApi api;
+  const FoodieApp({super.key, required this.connect});
+  final Future<FoodieApi> Function() connect;
   @override
   State<FoodieApp> createState() => _FoodieAppState();
 }
@@ -22,6 +21,25 @@ class FoodieApp extends StatefulWidget {
 class _FoodieAppState extends State<FoodieApp> {
   final basket = Basket();
   final location = DeliveryLocation();
+  FoodieApi? api;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    connect();
+  }
+
+  Future<void> connect() async {
+    if (failed) setState(() => failed = false);
+    try {
+      final result = await widget.connect();
+      if (mounted) setState(() => api = result);
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
   @override
   void dispose() {
     basket.dispose();
@@ -36,6 +54,14 @@ class _FoodieAppState extends State<FoodieApp> {
     theme: foodieTheme(),
     builder: (_, child) =>
         DeliveryLocationScope(location: location, child: child!),
-    home: CatalogPage(api: widget.api, basket: basket),
+    home: LaunchScreen(
+      ready: api != null,
+      message: failed ? 'Foodie couldn’t connect.' : null,
+      onRetry: connect,
+      child: switch (api) {
+        final api? => HomeShell(api: api, basket: basket),
+        null => null,
+      },
+    ),
   );
 }

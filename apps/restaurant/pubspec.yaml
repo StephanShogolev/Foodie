@@ -12,6 +12,8 @@ dependencies:
   material_ui: ^1.1.0
   foodie_core:
     path: ../../packages/foodie_core
+  foodie_ui:
+    path: ../../packages/foodie_ui
 
 dev_dependencies:
   flutter_test:

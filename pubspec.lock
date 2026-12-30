@@ -260,6 +260,13 @@ packages:
       relative: true
     source: path
     version: "0.0.0"
+  foodie_ui:
+    dependency: "direct main"
+    description:
+      path: "packages/foodie_ui"
+      relative: true
+    source: path
+    version: "0.0.0"
   freezed_annotation:
     dependency: transitive
     description:

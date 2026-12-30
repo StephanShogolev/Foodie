@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   foodie_core:
     path: packages/foodie_core
+  foodie_ui:
+    path: packages/foodie_ui
   flutter_stripe: ^12.5.0
   flutter_svg: ^2.2.3
   material_ui: ^1.1.0
@@ -30,7 +32,3 @@ flutter:
   uses-material-design: true
   assets:
     - assets/design/
-  fonts:
-    - family: Instrument Sans
-      fonts:
-        - asset: assets/fonts/InstrumentSans.ttf

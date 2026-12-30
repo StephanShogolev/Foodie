@@ -110,10 +110,12 @@ class FoodieApi {
   Future<void> setFavorite(String venue, bool value) async {
     final id = userId!;
     if (value) {
+      // Customers may add and remove favorites, not update them, so an
+      // existing row has to be skipped rather than overwritten.
       await client.from('favorites').upsert({
         'user_id': id,
         'restaurant_id': venue,
-      });
+      }, ignoreDuplicates: true);
     } else {
       await client
           .from('favorites')

@@ -3,9 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:foodie_core/foodie_core.dart';
 
-import 'account.dart';
 import 'basket.dart';
-import 'orders.dart';
 import 'food_widgets.dart';
 import 'catalog_widgets.dart';
 import 'menu_page.dart';
@@ -13,12 +11,23 @@ import 'search_page.dart';
 import 'delivery_location.dart';
 import 'delivery_address_page.dart';
 import 'delivery_time_filter.dart';
-import 'theme.dart';
 
 class CatalogPage extends StatefulWidget {
-  const CatalogPage({required this.api, required this.basket, super.key});
+  const CatalogPage({
+    required this.api,
+    required this.basket,
+    this.visits = 0,
+    this.onSearch,
+    super.key,
+  });
   final FoodieApi api;
   final Basket basket;
+
+  /// Changes when the tab is opened again.
+  final int visits;
+
+  /// Goes to the search tab. Without tabs, search opens as a page.
+  final VoidCallback? onSearch;
   @override
   State<CatalogPage> createState() => _CatalogPageState();
 }
@@ -29,6 +38,7 @@ class _CatalogPageState extends State<CatalogPage> {
   String? address;
   DeliveryTimeFilter filter = DeliveryTimeFilter.all;
   bool showFilters = false;
+  String? cuisine;
   bool scheduledLocation = false;
   late final StreamSubscription<AuthState> auth;
   @override
@@ -97,12 +107,20 @@ class _CatalogPageState extends State<CatalogPage> {
   }
 
   @override
+  void didUpdateWidget(CatalogPage old) {
+    super.didUpdateWidget(old);
+    if (old.visits != widget.visits) loadAccount();
+  }
+
+  @override
   void dispose() {
     unawaited(auth.cancel());
     super.dispose();
   }
 
-  void reload() => setState(() => venues = widget.api.restaurants());
+  void reload() => setState(() {
+    venues = widget.api.restaurants();
+  });
 
   Future<void> venue(Venue v) async {
     await open(
@@ -117,161 +135,255 @@ class _CatalogPageState extends State<CatalogPage> {
     if (mounted) loadAccount();
   }
 
+  void search() {
+    if (widget.onSearch case final onSearch?) {
+      onSearch();
+    } else {
+      open(context, SearchPage(api: widget.api, basket: widget.basket));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final location = DeliveryLocationScope.of(context);
     final current = location?.selected?.label ?? address;
-    return ListenableBuilder(
-      listenable: widget.basket,
-      builder: (context, _) => FoodFrame(
-        showBack: false,
-        footer: widget.basket.empty
-            ? null
-            : FilledButton(
-                onPressed: () => open(
-                  context,
-                  CartPage(api: widget.api, basket: widget.basket),
-                ),
-                child: Text('View cart · ${widget.basket.quantity}'),
-              ),
-        children: [
-          Row(
+    final shown = current?.trim().isNotEmpty == true
+        ? current!
+        : location?.detected?.street;
+    return AppFrame(
+      onRefresh: () async {
+        reload();
+        await Future.wait([
+          loadAccount(),
+          venues.then<void>((_) {}, onError: (Object _) {}),
+        ]);
+      },
+      below: _AddressBar(
+        address: shown,
+        onTap: () => editAddress(current ?? ''),
+      ),
+      compactBelow: shown,
+      children: [
+        Panel(
+          onTap: search,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          child: const Row(
+            spacing: 12,
             children: [
-              Glass(
-                onTap: () async {
-                  await open(
-                    context,
-                    AccountPage(api: widget.api, basket: widget.basket),
-                  );
-                  if (mounted) loadAccount();
-                },
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-                child: const Text('Account'),
-              ),
-              const SizedBox(width: 10),
+              FoodIcon(FoodIcons.search),
               Expanded(
-                child: Glass(
-                  onTap: () => editAddress(current ?? ''),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Delivery address',
-                        style: TextStyle(fontSize: 13),
-                      ),
-                      Text(
-                        current?.trim().isNotEmpty == true
-                            ? current!
-                            : location?.detected?.street ?? 'Add your address',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
+                child: Text(
+                  'Search restaurants',
+                  style: TextStyle(color: muted),
                 ),
               ),
             ],
           ),
-          Glass(
-            onTap: () =>
-                open(context, SearchPage(venues: venues, onVenue: venue)),
-            child: const Center(
-              child: Text(
-                'Search restaurants',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
+        ),
+        FutureBuilder<List<Venue>>(
+          future: venues,
+          builder: (context, state) {
+            if (state.hasError) return failure(reload);
+            if (!state.hasData) return const SkeletonList(count: 4);
+            final all = state.data!;
+            final cuisines = {
+              for (final item in all)
+                if (item.cuisine.isNotEmpty) item.cuisine,
+            };
+            final visible = all
+                .where(
+                  (item) =>
+                      filter.includes(item.minutes) &&
+                      (cuisine == null || item.cuisine == cuisine),
+                )
+                .toList();
+            final saved = visible
+                .where((item) => favorites.contains(item.id))
+                .toList();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 14,
+              children: [
+                if (cuisines.length > 1)
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    clipBehavior: Clip.none,
+                    child: Row(
+                      spacing: 10,
+                      children: [
+                        for (final item in cuisines)
+                          ToneTile(
+                            label: item,
+                            tone: Tone.of(item),
+                            selected: item == cuisine,
+                            onTap: () => setState(
+                              () => cuisine = item == cuisine ? null : item,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (saved.isNotEmpty) ...[
+                  const SectionTitle('Favorites'),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    clipBehavior: Clip.none,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 12,
+                      children: [
+                        for (final item in saved)
+                          _FavoriteTile(
+                            venue: item,
+                            onTap: () => venue(item),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SectionTitle(
+                            filter != DeliveryTimeFilter.all
+                                ? filter.label
+                                : cuisine ?? 'All restaurants',
+                          ),
+                        ),
+                        RoundAction(
+                          icon: showFilters
+                              ? FoodIcons.close
+                              : FoodIcons.filter,
+                          label: showFilters
+                              ? 'Hide delivery time filter'
+                              : 'Filter by delivery time',
+                          color: showFilters ? card : brand,
+                          background: showFilters ? brand : card,
+                          onTap: () =>
+                              setState(() => showFilters = !showFilters),
+                        ),
+                      ],
+                    ),
+                    AnimatedSize(
+                      duration: Duration(
+                        milliseconds: reduceMotion(context) ? 1 : 240,
+                      ),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: showFilters
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: DeliveryTimePanel(
+                                selection: filter,
+                                onSelected: (value) =>
+                                    setState(() => filter = value),
+                              ),
+                            )
+                          : const SizedBox(width: double.infinity),
+                    ),
+                  ],
+                ),
+                if (visible.isEmpty)
+                  const EmptyState(
+                    seed: 'filter',
+                    message: 'No restaurants match this filter.',
+                  ),
+                for (final item in visible)
+                  VenueCard(venue: item, onTap: () => venue(item)),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _AddressBar extends StatelessWidget {
+  const _AddressBar({required this.address, required this.onTap});
+  final String? address;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+    onTap: onTap,
+    radius: 18,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        spacing: 12,
+        children: [
+          const FoodIcon(FoodIcons.pin),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Delivery address',
+                  style: TextStyle(color: muted, fontSize: 13, height: 1.2),
+                ),
+                Text(
+                  address ?? 'Add your address',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    height: 1.25,
+                  ),
+                ),
+              ],
             ),
           ),
-          FutureBuilder<List<Venue>>(
-            future: venues,
-            builder: (context, state) {
-              if (state.hasError) return failure(reload);
-              if (!state.hasData) {
-                return const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Center(child: CircularProgressIndicator()),
-                );
-              }
-              final all = state.data!;
-              final saved = all.where(
-                (item) =>
-                    favorites.contains(item.id) &&
-                    filter.includes(item.minutes),
-              );
-              final visible = all
-                  .where((item) => filter.includes(item.minutes))
-                  .toList();
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (saved.isNotEmpty) ...[
-                    section(context, 'Favorites'),
-                    const SizedBox(height: 12),
-                    for (final item in saved)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: VenueCard(venue: item, onTap: () => venue(item)),
-                      ),
-                  ],
-                  Row(
-                    children: [
-                      Expanded(
-                        child: section(
-                          context,
-                          filter == DeliveryTimeFilter.all
-                              ? 'All restaurants'
-                              : filter.label,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: showFilters
-                            ? 'Hide delivery time filter'
-                            : 'Filter by delivery time',
-                        isSelected: showFilters,
-                        style: IconButton.styleFrom(
-                          backgroundColor: brand,
-                          minimumSize: const Size.square(48),
-                        ),
-                        icon: const SizedBox.square(
-                          dimension: 24,
-                          child: DesignIcon('cd0a0869a8e1a24a.svg'),
-                        ),
-                        onPressed: () =>
-                            setState(() => showFilters = !showFilters),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  if (showFilters) ...[
-                    DeliveryTimePanel(
-                      selection: filter,
-                      onSelected: (value) => setState(() => filter = value),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (visible.isEmpty)
-                    const Glass(
-                      child: Text('No restaurants match this filter.'),
-                    ),
-                  for (final item in visible)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: VenueCard(venue: item, onTap: () => venue(item)),
-                    ),
-                ],
-              );
-            },
+          const FoodIcon(FoodIcons.chevronDown, size: 20),
+        ],
+      ),
+    ),
+  );
+}
+
+class _FavoriteTile extends StatelessWidget {
+  const _FavoriteTile({required this.venue, required this.onTap});
+  final Venue venue;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 164,
+    child: Panel(
+      onTap: onTap,
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          FoodPhoto(
+            source: venue.image,
+            seed: venue.id,
+            tone: venueTone(venue),
+            height: 96,
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  venue.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                Text(
+                  '${venue.minutes} min',
+                  style: const TextStyle(color: muted, fontSize: 14),
+                ),
+              ],
+            ),
           ),
         ],
       ),
-    );
-  }
+    ),
+  );
 }
